@@ -26,7 +26,7 @@ Este projeto consolida o **Projeto Final de Curso II (PFC II)** em Engenharia / 
   4. *Re-ranqueamento Semântico (Reranking):* Classificação par a par com modelo Cross-Encoder (`mmarco-mMiniLMv2-L6-H384-v1`), selecionando os cinco melhores trechos ancorados.
   5. *Síntese Socrática e Streaming:* Geração de resposta reflexiva transmitida em fluxo contínuo via Server-Sent Events (SSE).
 * **Modelos de Embeddings Híbridos:** Suporte a embeddings locais de alta precisão com `BAAI/bge-m3` (1024 dimensões) e OpenAI `text-embedding-3-small`.
-* **Provedores de Linguagem Flexíveis:** Suporte multi-provedor (OpenAI `gpt-4o-mini`, `gpt-5-nano`, `gpt-5.6-luna`, `gpt-4.1-mini` e Ollama local `llama3.1:8b`), com compatibilidade automática para parâmetros de modelos de raciocínio (`max_completion_tokens`).
+* **Provedores de Linguagem Flexíveis:** Suporte multi-provedor (OpenAI `gpt-4o-mini`, `gpt-6-luna`, `gpt-5.6-luna`, `gpt-4.1-mini` e Ollama local `llama3.1:8b`), com compatibilidade automática para parâmetros de modelos de raciocínio (`max_completion_tokens`).
 * **Respostas Instantâneas Determinísticas (< 5 ms):** Interceptação de saudações e comandos frequentes por normalização Unicode NFKD, entregando respostas imediatas com consumo zero de tokens.
 * **Geração Automática de Títulos:** Sumarização e titulação inteligente da sessão de chat em segundo plano a partir da primeira dúvida enviada pelo estudante.
 * **Transcrição de Voz Local (Faster-Whisper):** Reconhecimento de áudio local em língua portuguesa via modelo neural `faster-whisper-small` (runtime CTranslate2 com quantização `int8` e VAD), permitindo perguntas por voz com total privacidade e sem custos de APIs externas.

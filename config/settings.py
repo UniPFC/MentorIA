@@ -175,11 +175,11 @@ class Settings(BaseSettings):
         """
         additional_models = [
             {
-                "model": "gpt-5-nano",
+                "model": "gpt-6-luna",
                 "provider": "openai",
                 "description": "Modelo rápido e econômico para perguntas do dia a dia",
-                "input_token_multiplier": 0.5,
-                "output_token_multiplier": 0.5,
+                "input_token_multiplier": 0.54,
+                "output_token_multiplier": 0.54,
                 "minimum_level": "LEVEL_01",
             },
             {
