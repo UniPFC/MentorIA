@@ -207,10 +207,13 @@ class PagarmeService:
     def verify_webhook_signature(self, payload_body: bytes, signature: str) -> bool:
         """Verify Pagar.me webhook signature (HMAC SHA256)."""
         if not self.webhook_secret:
-            logger.warning(
-                "PAGARME_WEBHOOK_SECRET not configured, skipping signature verification"
+            logger.error(
+                "PAGARME_WEBHOOK_SECRET not configured, rejecting webhook request"
             )
-            return True
+            return False
+
+        if not signature:
+            return False
 
         expected_signature = hmac.new(
             self.webhook_secret.encode(), payload_body, hashlib.sha256

@@ -1,3 +1,4 @@
+import ipaddress
 import uuid
 from datetime import UTC, datetime, timedelta
 from typing import Any
@@ -38,6 +39,7 @@ from src.api.schemas.auth import (
 from src.repositories.user import UserRepository
 from src.services.auth import auth_service
 from src.services.email_service import email_service
+from src.services.rate_limiter import rate_limiter
 from src.services.security_cache import security_cache
 
 router = APIRouter()
@@ -309,25 +311,67 @@ async def login(
     return Token(**tokens)
 
 
+def _is_trusted_proxy(ip_str: str | None) -> bool:
+    """Verifica se o IP pertence a uma rede ou proxy confiável."""
+    if not ip_str:
+        return False
+
+    try:
+        ip_obj = ipaddress.ip_address(ip_str.strip())
+    except ValueError:
+        return False
+
+    for entry in settings.TRUSTED_PROXIES:
+        try:
+            network = ipaddress.ip_network(entry, strict=False)
+        except ValueError:
+            continue
+        if (
+            isinstance(ip_obj, ipaddress.IPv4Address)
+            and isinstance(network, ipaddress.IPv4Network)
+            and ip_obj in network
+        ) or (
+            isinstance(ip_obj, ipaddress.IPv6Address)
+            and isinstance(network, ipaddress.IPv6Network)
+            and ip_obj in network
+        ):
+            return True
+
+    return False
+
+
 def _get_client_ip(request: Request) -> str:
     """
-    Obtém o IP real do cliente considerando proxies
+    Obtém o IP real do cliente confiando em cabeçalhos de proxy apenas
+    quando a conexão direta parte de um proxy confiável.
     """
-    # Verificar headers comuns de proxy
-    forwarded_for = request.headers.get("X-Forwarded-For")
-    if forwarded_for:
-        # Pega o primeiro IP da lista
-        return forwarded_for.split(",")[0].strip()
-
-    real_ip = request.headers.get("X-Real-IP")
-    if real_ip:
-        return real_ip
-
-    # Fallback para o IP da conexão
+    direct_ip: str | None = None
     if hasattr(request, "client") and request.client:
-        return request.client.host
+        host = getattr(request.client, "host", None)
+        if isinstance(host, str) and host.strip():
+            direct_ip = host.strip()
 
-    return "unknown"
+    if direct_ip and _is_trusted_proxy(direct_ip):
+        # Prioriza CF-Connecting-IP quando atrás do Cloudflare Tunnel
+        cf_ip = request.headers.get("CF-Connecting-IP")
+        if cf_ip and cf_ip.strip():
+            return cf_ip.strip()
+
+        # Lê X-Forwarded-For da direita para a esquerda, ignorando proxies confiáveis
+        forwarded_for = request.headers.get("X-Forwarded-For")
+        if forwarded_for:
+            hops = [ip.strip() for ip in forwarded_for.split(",") if ip.strip()]
+            for hop in reversed(hops):
+                if not _is_trusted_proxy(hop):
+                    return hop
+            if hops:
+                return hops[-1]
+
+        real_ip = request.headers.get("X-Real-IP")
+        if real_ip and real_ip.strip():
+            return real_ip.strip()
+
+    return direct_ip or "unknown"
 
 
 @router.post("/refresh", response_model=Token)
@@ -671,11 +715,32 @@ async def login_2fa(
             detail="2FA não está habilitado para este usuário.",
         )
 
+    rate_limit_key = f"2fa:{user.id}"
+    allowed, remaining_minutes = rate_limiter.check_attempt(rate_limit_key)
+    if not allowed:
+        retry_after = (remaining_minutes or settings.LOGIN_BLOCK_MINUTES) * 60
+        raise HTTPException(
+            status_code=status.HTTP_429_TOO_MANY_REQUESTS,
+            detail="Muitas tentativas de código 2FA inválidas. Tente novamente mais tarde.",
+            headers={"Retry-After": str(retry_after)},
+        )
+
     # 2. Verificar o código 2FA
     if not auth_service.verify_2fa_code(user.two_factor_secret, request_data.code):
+        rate_limiter.record_attempt(rate_limit_key)
+        allowed_after, remaining_after = rate_limiter.check_attempt(rate_limit_key)
+        if not allowed_after:
+            retry_after = (remaining_after or settings.LOGIN_BLOCK_MINUTES) * 60
+            raise HTTPException(
+                status_code=status.HTTP_429_TOO_MANY_REQUESTS,
+                detail="Número excessivo de tentativas de 2FA. Tente novamente mais tarde.",
+                headers={"Retry-After": str(retry_after)},
+            )
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED, detail="Código 2FA inválido."
         )
+
+    rate_limiter.record_success(rate_limit_key)
 
     # 3. Login bem-sucedido
     client_ip = _get_client_ip(request) or "unknown"

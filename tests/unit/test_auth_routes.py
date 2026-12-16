@@ -3,38 +3,89 @@ from unittest.mock import Mock, patch
 import pytest
 from fastapi import HTTPException, status
 
-from src.api.routes.auth import _get_client_ip
+from src.api.routes.auth import _get_client_ip, _is_trusted_proxy
 
 
 @pytest.mark.unit
 class TestAuthRoutes:
     """Testes unitários para rotas de autenticação"""
 
-    def test_get_client_ip_with_x_forwarded_for(self):
-        """Testa obtenção de IP via X-Forwarded-For header"""
+    def test_get_client_ip_ignores_headers_from_untrusted_client(self):
+        """Ignora headers de proxy quando conexão direta não vem de proxy confiável"""
         request = Mock()
-        request.headers = {"X-Forwarded-For": "192.168.1.1, 10.0.0.1"}
+        request.headers = {
+            "CF-Connecting-IP": "1.1.1.1",
+            "X-Forwarded-For": "192.168.1.1, 10.0.0.1",
+            "X-Real-IP": "198.51.100.1",
+        }
+        request.client = Mock()
+        request.client.host = "203.0.113.50"
 
         ip = _get_client_ip(request)
-        assert ip == "192.168.1.1"
+        assert ip == "203.0.113.50"
 
-    def test_get_client_ip_with_x_real_ip(self):
-        """Testa obtenção de IP via X-Real-IP header"""
+    def test_get_client_ip_cf_connecting_ip_from_trusted_proxy(self):
+        """Usa CF-Connecting-IP quando requisição chega por proxy confiável"""
         request = Mock()
-        request.headers = {"X-Real-IP": "192.168.1.2"}
+        request.headers = {
+            "CF-Connecting-IP": "198.51.100.10",
+            "X-Forwarded-For": "1.1.1.1, 198.51.100.10",
+        }
+        request.client = Mock()
+        request.client.host = "172.18.0.5"
 
         ip = _get_client_ip(request)
-        assert ip == "192.168.1.2"
+        assert ip == "198.51.100.10"
+
+    def test_get_client_ip_x_forwarded_for_rightmost_untrusted_from_trusted_proxy(self):
+        """Seleciona o último IP não confiável em X-Forwarded-For"""
+        request = Mock()
+        request.headers = {"X-Forwarded-For": "1.2.3.4, 203.0.113.9, 172.18.0.2"}
+        request.client = Mock()
+        request.client.host = "127.0.0.1"
+
+        ip = _get_client_ip(request)
+        assert ip == "203.0.113.9"
+
+    def test_get_client_ip_x_forwarded_for_all_private_from_trusted_proxy(self):
+        """Usa o último salto quando todos em X-Forwarded-For são de rede privada"""
+        request = Mock()
+        request.headers = {"X-Forwarded-For": "192.168.1.1, 10.0.0.5"}
+        request.client = Mock()
+        request.client.host = "127.0.0.1"
+
+        ip = _get_client_ip(request)
+        assert ip == "10.0.0.5"
+
+    def test_get_client_ip_x_real_ip_from_trusted_proxy(self):
+        """Usa X-Real-IP quando proxy confiável não envia X-Forwarded-For"""
+        request = Mock()
+        request.headers = {"X-Real-IP": "203.0.113.20"}
+        request.client = Mock()
+        request.client.host = "127.0.0.1"
+
+        ip = _get_client_ip(request)
+        assert ip == "203.0.113.20"
+
+    def test_get_client_ip_ipv6_trusted_proxy(self):
+        """Aceita proxy confiável em IPv6 loopback"""
+        request = Mock()
+        request.headers = {"X-Real-IP": "2001:db8::1"}
+        request.client = Mock()
+        request.client.host = "::1"
+
+        ip = _get_client_ip(request)
+        assert ip == "2001:db8::1"
 
     def test_get_client_ip_with_client_host(self):
         """Testa obtenção de IP via client.host"""
         request = Mock()
         request.headers = {}
         request.client = Mock()
-        request.client.host = "192.168.1.3"
+        request.client.host = "203.0.113.30"
 
         ip = _get_client_ip(request)
-        assert ip == "192.168.1.3"
+        assert ip == "203.0.113.30"
 
     def test_get_client_ip_unknown(self):
         """Testa obtenção de IP quando não é possível determinar"""
@@ -45,31 +96,17 @@ class TestAuthRoutes:
         ip = _get_client_ip(request)
         assert ip == "unknown"
 
-    def test_get_client_ip_x_forwarded_for_priority(self):
-        """Testa que X-Forwarded-For tem prioridade sobre X-Real-IP"""
-        request = Mock()
-        request.headers = {"X-Forwarded-For": "192.168.1.1", "X-Real-IP": "192.168.1.2"}
+    def test_is_trusted_proxy_edge_cases(self):
+        """Trata IPs vazios/inválidos e entradas CIDR inválidas na configuração"""
+        from config.settings import settings
 
-        ip = _get_client_ip(request)
-        assert ip == "192.168.1.1"
+        assert _is_trusted_proxy(None) is False
+        assert _is_trusted_proxy("") is False
+        assert _is_trusted_proxy("not-an-ip") is False
 
-    def test_get_client_ip_x_forwarded_for_multiple_ips(self):
-        """Testa que pega o primeiro IP quando há múltiplos em X-Forwarded-For"""
-        request = Mock()
-        request.headers = {"X-Forwarded-For": "192.168.1.1, 10.0.0.1, 172.16.0.1"}
-
-        ip = _get_client_ip(request)
-        assert ip == "192.168.1.1"
-
-    def test_get_client_ip_x_real_ip_priority_over_client_host(self):
-        """Testa que X-Real-IP tem prioridade sobre client.host"""
-        request = Mock()
-        request.headers = {"X-Real-IP": "192.168.1.2"}
-        request.client = Mock()
-        request.client.host = "192.168.1.3"
-
-        ip = _get_client_ip(request)
-        assert ip == "192.168.1.2"
+        with patch.object(settings, "TRUSTED_PROXIES", ["invalid-cidr", "127.0.0.1/32"]):
+            assert _is_trusted_proxy("127.0.0.1") is True
+            assert _is_trusted_proxy("203.0.113.1") is False
 
     @pytest.mark.asyncio
     async def test_refresh_token_from_cookie(self):

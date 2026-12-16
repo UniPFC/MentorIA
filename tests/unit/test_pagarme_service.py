@@ -265,10 +265,16 @@ class TestPagarmeService:
             assert success is False
 
     def test_verify_webhook_signature_no_secret(self):
-        """Testa assinatura de webhook sem secret configurado (pula verificação)"""
+        """Testa assinatura de webhook sem secret configurado (recusa requisição)"""
         service = PagarmeService()
         with patch.object(service, "webhook_secret", None):
-            assert service.verify_webhook_signature(b"payload", "sig") is True
+            assert service.verify_webhook_signature(b"payload", "sig") is False
+
+    def test_verify_webhook_signature_empty_signature(self):
+        """Testa assinatura de webhook vazia com secret configurado"""
+        service = PagarmeService()
+        with patch.object(service, "webhook_secret", "secret"):
+            assert service.verify_webhook_signature(b"payload", "") is False
 
     def test_verify_webhook_signature_valid(self):
         """Testa assinatura de webhook válida"""

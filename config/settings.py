@@ -109,6 +109,15 @@ class Settings(BaseSettings):
     LOGIN_WINDOW_MINUTES: int = 5
     LOGIN_BLOCK_MINUTES: int = 10
 
+    # Trusted Proxy Networks (reverse proxy / Docker / Cloudflare Tunnel)
+    TRUSTED_PROXIES: list[str] = [
+        "127.0.0.1/32",
+        "::1/128",
+        "10.0.0.0/8",
+        "172.16.0.0/12",
+        "192.168.0.0/16",
+    ]
+
     # Token Budget Configuration per User Level
     TOKEN_BUDGET_LEVEL_01: int = 10000  # Free
     TOKEN_BUDGET_LEVEL_02: int = 1000000  # Lite

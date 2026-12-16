@@ -648,6 +648,46 @@ class TestAuthRoutes:
         )
         assert response.status_code == 401
 
+    def test_login_2fa_rate_limit_exceeded(self, client, sample_user, db_session):
+        import pyotp
+
+        from src.services.auth import auth_service
+        from src.services.rate_limiter import rate_limiter
+
+        secret = pyotp.random_base32()
+        sample_user.two_factor_enabled = True
+        sample_user.two_factor_secret = secret
+        db_session.commit()
+
+        temp_token = auth_service.create_temp_2fa_token(sample_user)
+        rate_limit_key = f"2fa:{sample_user.id}"
+        rate_limiter.record_success(rate_limit_key)
+
+        try:
+            for _ in range(4):
+                response = client.post(
+                    "/api/v1/auth/login/2fa",
+                    json={"temp_token": temp_token, "code": "000000"},
+                )
+                assert response.status_code == 401
+
+            blocked_response = client.post(
+                "/api/v1/auth/login/2fa",
+                json={"temp_token": temp_token, "code": "000000"},
+            )
+            assert blocked_response.status_code == 429
+            assert "Retry-After" in blocked_response.headers
+
+            valid_code = pyotp.TOTP(secret).now()
+            still_blocked = client.post(
+                "/api/v1/auth/login/2fa",
+                json={"temp_token": temp_token, "code": valid_code},
+            )
+            assert still_blocked.status_code == 429
+            assert "Retry-After" in still_blocked.headers
+        finally:
+            rate_limiter.record_success(rate_limit_key)
+
     def test_setup_2fa(self, client, sample_jwt_token):
         response = client.post(
             "/api/v1/auth/2fa/setup",
