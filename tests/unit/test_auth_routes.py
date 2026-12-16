@@ -104,7 +104,8 @@ class TestAuthRoutes:
         assert _is_trusted_proxy("") is False
         assert _is_trusted_proxy("not-an-ip") is False
 
-        with patch.object(settings, "TRUSTED_PROXIES", ["invalid-cidr", "127.0.0.1/32"]):
+        proxies = ["invalid-cidr", "127.0.0.1/32"]
+        with patch.object(settings, "TRUSTED_PROXIES", proxies):
             assert _is_trusted_proxy("127.0.0.1") is True
             assert _is_trusted_proxy("203.0.113.1") is False
 
